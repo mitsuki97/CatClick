@@ -1,0 +1,163 @@
+﻿<!doctype html>
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=9">
+<title>CatClick</title>
+<hta:application applicationname="CatClick" singleinstance="yes" scroll="no" windowstate="normal" border="thin" maximizebutton="no" />
+<style>
+html { min-height: 100%; background: #eef2f7; }
+body { margin: 0; color: #182638; font: 14px "Segoe UI", "Microsoft YaHei", sans-serif; }
+.card { display: block; max-width: 384px; margin: 24px auto; padding: 22px; background: #fff; border: 1px solid #dce4ed; border-radius: 16px; box-shadow: 0 8px 24px #dfe6ef; }
+h1 { margin: 0 0 20px; font-size: 25px; line-height: 1.1; letter-spacing: -.5px; }
+.fields, .actions { display: table; width: 100%; table-layout: fixed; border-spacing: 0; }
+.fields > div, .actions > div { display: table-cell; }
+.fields > div:first-child, .actions > div:first-child { padding-right: 12px; }
+label { display: block; margin: 0 0 6px; font-weight: 600; }
+.field { padding: 8px 9px; background: #f5f8fb; border: 1px solid #dce4ed; border-radius: 8px; white-space: nowrap; }
+input { box-sizing: border-box; width: 62%; min-width: 44px; padding: 2px 0; background: transparent; border: 0; color: #182638; font: 600 19px "Segoe UI", "Microsoft YaHei", sans-serif; }
+.unit { color: #52647a; font-size: 12px; }
+.key-mode { margin-top: 12px; }
+select { width: 100%; padding: 6px; color: #253650; background: #f5f8fb; border: 1px solid #dce4ed; border-radius: 8px; }
+.shield { margin-top: 12px; font-weight: normal; }
+.shield input { width: auto; min-width: 0; margin: 0 5px 0 0; vertical-align: middle; }
+.actions { margin-top: 18px; }
+button { width: 100%; padding: 9px 12px; border: 1px solid #cbd7e6; border-radius: 8px; background: #fff; color: #253650; font: 600 14px "Segoe UI", "Microsoft YaHei", sans-serif; cursor: pointer; }
+#startButton { background: #2458ba; border-color: #2458ba; color: #fff; }
+#startButton:hover { background: #19489e; }
+#stopButton:hover { background: #f2f6fa; }
+#startButton:disabled { background: #526b91; border-color: #526b91; cursor: default; }
+input:focus, button:focus { outline: 2px solid #1761d3; }
+#statusLine { margin: 16px 0 0; padding: 9px 10px; min-height: 19px; background: #edf4ff; color: #1c478f; border-radius: 8px; overflow-wrap: break-word; word-wrap: break-word; }
+.shortcut { display: block; margin-top: 12px; color: #52647a; font-size: 12px; }
+kbd { padding: 2px 4px; border: 1px solid #dce4ed; border-radius: 4px; background: #f5f8fb; color: #253650; font: 11px Consolas, monospace; }
+</style>
+<script language="VBScript">
+Option Explicit
+Dim worker, pressCount, workerPath, keyLabel
+Set worker = Nothing
+
+Sub startButton_OnClick
+    Dim frequency, shell, command, quote, pattern, files
+    Set pattern = New RegExp
+    pattern.Pattern = "^[1-9][0-9]*$"
+    frequency = Trim(document.getElementById("rate").value)
+    If Not pattern.Test(frequency) Then
+        document.getElementById("statusLine").innerText = "频率请输入正整数。"
+        Exit Sub
+    End If
+
+    pattern.Pattern = "^([1-9][0-9]{0,3}|10000)$"
+    pressCount = Trim(document.getElementById("pressCountInput").value)
+    If Not pattern.Test(pressCount) Then
+        document.getElementById("statusLine").innerText = "次数请输入 1 到 10000。"
+        Exit Sub
+    End If
+
+    Set shell = CreateObject("WScript.Shell")
+    Set files = CreateObject("Scripting.FileSystemObject")
+    workerPath = files.BuildPath(files.GetParentFolderName(LocalHtaPath()), "ClickWorker.exe")
+    If Not files.FileExists(workerPath) Then
+        document.getElementById("statusLine").innerText = "找不到 ClickWorker.exe，请放在 CatClick.hta 同一目录。"
+        Exit Sub
+    End If
+    quote = Chr(34)
+    command = quote & workerPath & quote & " " & frequency & " " & pressCount
+    If document.getElementById("shieldInput").checked Then command = command & " shield"
+    keyLabel = "A"
+    If document.getElementById("keyMode").value = "ad" Then
+        command = command & " ad"
+        keyLabel = "A / D 交替"
+    End If
+    On Error Resume Next
+    Set worker = shell.Exec(command)
+    If Err.Number <> 0 Then
+        document.getElementById("statusLine").innerText = "启动失败。"
+        Exit Sub
+    End If
+    On Error GoTo 0
+    document.getElementById("startButton").disabled = True
+    document.getElementById("statusLine").innerText = "3 秒后开始，按 " & pressCount & " 次（" & keyLabel & "）后自动结束。"
+    window.setTimeout GetRef("CheckWorker"), 250
+End Sub
+
+Sub CheckWorker
+    Dim detail
+    If worker Is Nothing Then Exit Sub
+    If worker.Status = 0 Then
+        window.setTimeout GetRef("CheckWorker"), 250
+    Else
+        Select Case worker.ExitCode
+            Case 0
+                detail = "已发送 " & pressCount & " 次按键，自动结束。"
+            Case 3
+                detail = "已结束。"
+            Case 4
+                detail = "停止快捷键被占用，本次未开始。"
+            Case 5
+                detail = "无法屏蔽输入，本次未开始。"
+            Case Else
+                detail = "按键进程退出，代码 " & worker.ExitCode
+        End Select
+        Set worker = Nothing
+        document.getElementById("startButton").disabled = False
+        document.getElementById("statusLine").innerText = Left(detail, 240)
+    End If
+End Sub
+
+Sub StopWorker
+    Dim shell, quote
+    On Error Resume Next
+    If Not (worker Is Nothing) Then
+        If worker.Status = 0 Then
+            Set shell = CreateObject("WScript.Shell")
+            quote = Chr(34)
+            shell.Run quote & workerPath & quote & " --stop", 0, False
+        End If
+    End If
+End Sub
+
+Sub stopButton_OnClick
+    StopWorker
+End Sub
+
+Sub Window_OnUnload
+    StopWorker
+End Sub
+</script>
+<script language="JScript">
+window.attachEvent("onload", function () { window.resizeTo(470, 510); });
+function LocalHtaPath() {
+    return decodeURIComponent(document.location.pathname)
+        .replace(/^\/(?=[A-Za-z]:)/, "")
+        .replace(/\//g, "\\");
+}
+</script>
+</head>
+<body>
+<div class="card">
+  <h1>CatClick</h1>
+  <div class="fields">
+    <div>
+      <label for="rate">频率</label>
+      <div class="field"><input id="rate" type="text" value="24"> <span class="unit">次/秒</span></div>
+    </div>
+    <div>
+      <label for="pressCountInput">次数</label>
+      <div class="field"><input id="pressCountInput" type="text" value="10000" maxlength="5"> <span class="unit">次</span></div>
+    </div>
+  </div>
+  <div class="key-mode">
+    <label for="keyMode">按键</label>
+    <select id="keyMode"><option value="a">A</option><option value="ad">A / D 交替</option></select>
+  </div>
+  <label class="shield"><input id="shieldInput" type="checkbox"> 运行时屏蔽实体输入（最多 2 分钟）</label>
+  <div class="actions">
+    <div><button id="startButton">开始</button></div>
+    <div><button id="stopButton">结束</button></div>
+  </div>
+  <p id="statusLine" role="status">就绪</p>
+  <div class="shortcut"><kbd>F1</kbd> 强制结束</div>
+</div>
+</body>
+</html>
